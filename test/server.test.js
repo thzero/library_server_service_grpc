@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import * as grpc from '@grpc/grpc-js';
+
 import '@thzero/library_common/utility/string.js';
 import BaseServerGrpcService from '../server.js';
 
@@ -37,15 +39,41 @@ describe('_correlationId', () => {
 });
 
 describe('_authenticate', () => {
-	it('returns the correlationId off the call', () => {
-		assert.equal(service._authenticate(newCall({ correlationId: [ 'cid-123' ] })), 'cid-123');
+	const configure = (grpcConfig) => { service._configGrpc = grpcConfig; service._authKeys = null; };
+
+	it('returns the correlationId for a valid key', () => {
+		configure({ auth: { apiKey: 'secret' } });
+		assert.equal(service._authenticate(newCall({ correlationId: [ 'cid-123' ], authorization: [ 'secret' ] })), 'cid-123');
 	});
 
-	// Known gap: `const valid = true; // TODO` - the authorization metadata is read
-	// and logged but never checked, so nothing is ever rejected here. Pinning that
-	// so it is visible rather than assumed.
-	it('does not currently reject anything (TODO in the source)', () => {
-		assert.doesNotThrow(() => service._authenticate(newCall({ authorization: [ 'Bearer nonsense' ] })));
+	it('accepts a bearer prefix', () => {
+		configure({ auth: { apiKey: 'secret' } });
+		assert.doesNotThrow(() => service._authenticate(newCall({ authorization: [ 'Bearer secret' ] })));
+	});
+
+	it('accepts any of several keys', () => {
+		configure({ auth: { apiKey: [ 'old', 'new' ] } });
+		assert.doesNotThrow(() => service._authenticate(newCall({ authorization: [ 'old' ] })));
+		assert.doesNotThrow(() => service._authenticate(newCall({ authorization: [ 'new' ] })));
+	});
+
+	it('rejects a wrong or missing key with UNAUTHENTICATED', () => {
+		configure({ auth: { apiKey: 'secret' } });
+		for (const metadata of [ { authorization: [ 'nonsense' ] }, { authorization: [ '' ] }, {} ]) {
+			assert.throws(() => service._authenticate(newCall(metadata)), (err) => err.code === grpc.status.UNAUTHENTICATED);
+		}
+	});
+
+	it('rejects everything when no key is configured', () => {
+		configure({});
+		assert.throws(() => service._authenticate(newCall({ authorization: [ 'anything' ] })), /Unauthenticated/);
+		configure(null);
+		assert.throws(() => service._authenticate(newCall({ authorization: [ 'anything' ] })), /Unauthenticated/);
+	});
+
+	it('allows everything only when auth is explicitly not required', () => {
+		configure({ auth: { required: false } });
+		assert.doesNotThrow(() => service._authenticate(newCall()));
 	});
 });
 
@@ -60,19 +88,31 @@ describe('_handleError', () => {
 		assert.equal(called, false);
 	});
 
-	it('reports the name and message together', () => {
+	it('hides an unexpected error behind INTERNAL and logs it', () => {
+		const logged = [];
+		service._logger.exception = (clazz, method, err) => logged.push(err);
 		let payload = null;
-		service._handleError('cid', new Error('boom'), (err) => { payload = err; });
-		assert.deepEqual(payload, { message: 'Error boom' });
+		const err = new Error('E11000 duplicate key error collection: app.users');
+		service._handleError('cid', err, (e) => { payload = e; });
+		assert.deepEqual(payload, { code: grpc.status.INTERNAL, message: 'Internal error.' });
+		assert.deepEqual(logged, [ err ]);
+	});
+
+	it('reports the name and message of an error carrying a grpc status code', () => {
+		let payload = null;
+		const err = new Error('Unauthenticated.');
+		err.code = grpc.status.UNAUTHENTICATED;
+		service._handleError('cid', err, (e) => { payload = e; });
+		assert.deepEqual(payload, { code: grpc.status.UNAUTHENTICATED, message: 'Error Unauthenticated.' });
 	});
 
 	it('trims when only one of name and message is present', () => {
 		let payload = null;
-		service._handleError('cid', { message: 'boom' }, (err) => { payload = err; });
-		assert.deepEqual(payload, { message: 'boom' });
+		service._handleError('cid', { message: 'boom', code: grpc.status.NOT_FOUND }, (err) => { payload = err; });
+		assert.deepEqual(payload, { code: grpc.status.NOT_FOUND, message: 'boom' });
 
-		service._handleError('cid', { name: 'Bad' }, (err) => { payload = err; });
-		assert.deepEqual(payload, { message: 'Bad' });
+		service._handleError('cid', { name: 'Bad', code: grpc.status.INVALID_ARGUMENT }, (err) => { payload = err; });
+		assert.deepEqual(payload, { code: grpc.status.INVALID_ARGUMENT, message: 'Bad' });
 	});
 });
 
@@ -81,5 +121,21 @@ describe('_start', () => {
 		await assert.rejects(() => service._start('cid'), /config.grpc is null/);
 		service._configGrpc = {};
 		await assert.rejects(() => service._start('cid'), /config.grpc.port is null/);
+	});
+});
+
+describe('_serverCredentials', () => {
+	it('refuses to run without TLS unless insecure is explicit', () => {
+		service._configGrpc = { port: 1 };
+		assert.throws(() => service._serverCredentials('cid'), /config.grpc.tls is required/);
+		service._configGrpc = { port: 1, insecure: true };
+		assert.equal(service._serverCredentials('cid')._isSecure(), false);
+	});
+
+	it('requires a key and cert when tls is configured', () => {
+		service._configGrpc = { port: 1, tls: { cert: 'x' } };
+		assert.throws(() => service._serverCredentials('cid'), /config.grpc.tls.key is empty/);
+		service._configGrpc = { port: 1, tls: { key: 'x' } };
+		assert.throws(() => service._serverCredentials('cid'), /config.grpc.tls.cert is empty/);
 	});
 });

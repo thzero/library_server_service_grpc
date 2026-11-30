@@ -24,6 +24,6 @@ You should get an acknowledgment within 7 days. Once a fix is released the advis
 ## Deployment notes
 
 - Configure `grpc.auth.apiKey` on the server. With no key, every call is rejected. Setting `grpc.auth.required` to `false` disables the check; do that only on a trusted private network.
-- Configure `grpc.tls` on the server. Without it the server refuses to start unless `grpc.insecure` is `true`, which belongs only behind a proxy that terminates TLS.
+- Configure `grpc.tls` on the server. Without it the server refuses to start unless `grpc.secure` is `false`, which belongs only behind a proxy that terminates TLS.
 - Clients use TLS unless a backend sets `secure: false`.
 - Treat `apiKey` values as secrets: keep them in environment variables or a secret store.

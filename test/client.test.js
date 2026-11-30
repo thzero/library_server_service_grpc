@@ -54,7 +54,56 @@ describe('_host', () => {
 	// Known gap: opts that carry neither a resource nor a url do NOT fall back to
 	// config - the host comes back empty. Pinning current behaviour.
 	it('returns an empty host for opts with neither a resource nor a url', async () => {
-		assert.deepEqual(await service._host('cid', 'key', {}), { url: null, secure: false });
+		assert.deepEqual(await service._host('cid', 'key', {}), { url: null, secure: true });
+	});
+
+	it('is secure unless opts say otherwise', async () => {
+		assert.equal((await service._host('cid', 'key', { url: 'given:1' })).secure, true);
+		assert.equal((await service._host('cid', 'key', { url: 'given:1', secure: false })).secure, false);
+	});
+
+	it('carries the api key from opts', async () => {
+		assert.equal((await service._host('cid', 'key', { url: 'given:1', apiKey: 'k' })).apiKey, 'k');
+	});
+
+	it('takes secure and the api key from config', async () => {
+		inject(service, '_config', { getBackend: () => ({ baseUrl: 'backend:1', apiKey: 'k' }) });
+		const host = await service._host('cid', 'key', null);
+		assert.equal(host.secure, true);
+		assert.equal(host.apiKey, 'k');
+
+		inject(service, '_config', { getBackend: () => ({ baseUrl: 'backend:1', secure: false }) });
+		assert.equal((await service._host('cid', 'key', null)).secure, false);
+	});
+});
+
+describe('_credentials', () => {
+	it('uses TLS unless the host is explicitly insecure', () => {
+		assert.equal(service._credentials({ secure: true })._isSecure(), true);
+		assert.equal(service._credentials({})._isSecure(), true);
+		assert.equal(service._credentials(null)._isSecure(), true);
+		assert.equal(service._credentials({ secure: false })._isSecure(), false);
+	});
+});
+
+describe('_execute', () => {
+	const capture = () => {
+		const seen = {};
+		const func = (request, meta, callback) => { seen.meta = meta; callback(null, { ok: true }); };
+		return { seen, func };
+	};
+
+	it('sends the api key as authorization metadata', async () => {
+		const { seen, func } = capture();
+		await service._execute('cid', func, {}, {}, { apiKey: 'k' });
+		assert.deepEqual(seen.meta.get('authorization'), [ 'k' ]);
+		assert.deepEqual(seen.meta.get('correlationId'), [ 'cid' ]);
+	});
+
+	it('sends no authorization without a key', async () => {
+		const { seen, func } = capture();
+		await service._execute('cid', func, {}, {});
+		assert.deepEqual(seen.meta.get('authorization'), []);
 	});
 });
 
@@ -184,7 +233,8 @@ describe('_hostFromResource', () => {
 
 	it('carries the secure flag off the grpc block', async () => {
 		assert.equal((await service._hostFromResource('cid', host(), { address: 'a', grpc: { secure: true } })).secure, true);
-		assert.equal((await service._hostFromResource('cid', host(), { address: 'a', grpc: {} })).secure, false);
+		assert.equal((await service._hostFromResource('cid', host(), { address: 'a', grpc: {} })).secure, true);
+		assert.equal((await service._hostFromResource('cid', host(), { address: 'a', grpc: { secure: false } })).secure, false);
 	});
 
 	it('assembles a dns name from label, namespace and local', async () => {

@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+
 import * as grpc from '@grpc/grpc-js';
 
 import LibraryCommonUtility from '@thzero/library_common/utility/index.js';
@@ -29,11 +31,13 @@ class BaseClientGrpcService extends Service {
 		this._serviceDiscoveryResources = this._injector.getService(LibraryServerConstants.InjectorKeys.SERVICE_DISCOVERY_RESOURCES);
 	}
 
-	async _execute(correlationId, func, client, request) {
+	async _execute(correlationId, func, client, request, host) {
 		this._enforceNotNull('BaseClientGrpcService', '_execute', func, 'func', correlationId);
 
 		const meta = new grpc.Metadata();
 		meta.add('correlationId', correlationId);
+		if (host && !String.isNullOrEmpty(host.apiKey))
+			meta.add('authorization', host.apiKey);
 
 		return await new Promise((resolve, reject) => {
 			func.call(client, request, meta, function(err, response) {
@@ -47,8 +51,12 @@ class BaseClientGrpcService extends Service {
 		});
 	}
 
-	_credentials(correlationId) {
-		return grpc.credentials.createInsecure();
+	_credentials(host) {
+		if (host && (host.secure === false))
+			return grpc.credentials.createInsecure();
+
+		const ca = host && host.ca ? Buffer.from(String(host.ca)) : null;
+		return grpc.credentials.createSsl(ca);
 	}
 
 	async _host(correlationId, key, opts) {
@@ -56,7 +64,7 @@ class BaseClientGrpcService extends Service {
 
 		let host = {
 			url: null,
-			secure: false
+			secure: true
 		};
 
 		if (opts) {
@@ -64,7 +72,9 @@ class BaseClientGrpcService extends Service {
 				host = await this._hostFromResource(correlationId, host, opts.resource, opts);
 			else if (!String.isNullOrEmpty(opts.url)) {
 				host.url = opts.url;
-				host.secure = opts.secure;
+				host.secure = opts.secure !== false;
+				if (!String.isNullOrEmpty(opts.apiKey))
+					host.apiKey = opts.apiKey;
 			}
 		}
 		else                         
@@ -82,6 +92,9 @@ class BaseClientGrpcService extends Service {
 		this._enforceNotEmpty('BaseClientGrpcService', '_hostFromConfig', config.baseUrl, 'config.baseUrl', correlationId);
 
 		host.url = config.baseUrl;
+		host.secure = config.secure !== false;
+		if (!String.isNullOrEmpty(config.apiKey))
+			host.apiKey = config.apiKey;
 		
 		this._logger.debug('BaseServerGrpcService', '_host', 'config.discoverable', config.discoverable, correlationId);
 		if (!config.discoverable)
@@ -130,6 +143,8 @@ class BaseClientGrpcService extends Service {
 		}
 
 		host = await this._hostFromResource(correlationId, host, response.results);
+		if (!String.isNullOrEmpty(config.apiKey))
+			host.apiKey = config.apiKey;
 
 		this._hosts.set(key, host);
 		this._hostsFailed.delete(key);
@@ -142,7 +157,7 @@ class BaseClientGrpcService extends Service {
 		this._enforceNotNull('BaseClientGrpcService', '_hostFromResource', resource.grpc, 'resource.grpc', correlationId);
 
 		let port = resource.grpc.port ? resource.grpc.port : null;
-		host.secure = resource.grpc.secure ? resource.grpc.secure : false;
+		host.secure = resource.grpc.secure !== false;
 
 		let address = resource.address;
 		if (resource.dns) {

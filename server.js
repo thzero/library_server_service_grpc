@@ -142,6 +142,10 @@ class BaseServerGrpcService extends Service {
 
 	_serverCredentials(correlationId) {
 		const tls = this._configGrpc.tls;
+		const secure = this._configGrpc.secure !== false;
+		if (tls && !secure)
+			throw Error('config.grpc.tls is set but config.grpc.secure is false; remove one.');
+
 		if (tls) {
 			this._enforceNotEmpty('BaseServerGrpcService', '_serverCredentials', tls.key, 'config.grpc.tls.key', correlationId);
 			this._enforceNotEmpty('BaseServerGrpcService', '_serverCredentials', tls.cert, 'config.grpc.tls.cert', correlationId);
@@ -150,10 +154,10 @@ class BaseServerGrpcService extends Service {
 			return grpc.ServerCredentials.createSsl(ca, [ { private_key: pem(tls.key), cert_chain: pem(tls.cert) } ], ca ? (tls.clientCertificateRequired === true) : false);
 		}
 
-		if (this._configGrpc.insecure === true)
+		if (!secure)
 			return grpc.ServerCredentials.createInsecure();
 
-		throw Error('config.grpc.tls is required; set config.grpc.insecure to true to run without TLS.');
+		throw Error('config.grpc.tls is required; set config.grpc.secure to false to run without TLS.');
 	}
 }
 

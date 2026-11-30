@@ -125,11 +125,18 @@ describe('_start', () => {
 });
 
 describe('_serverCredentials', () => {
-	it('refuses to run without TLS unless insecure is explicit', () => {
+	it('refuses to run without TLS unless secure is false', () => {
 		service._configGrpc = { port: 1 };
 		assert.throws(() => service._serverCredentials('cid'), /config.grpc.tls is required/);
-		service._configGrpc = { port: 1, insecure: true };
+		service._configGrpc = { port: 1, secure: true };
+		assert.throws(() => service._serverCredentials('cid'), /config.grpc.tls is required/);
+		service._configGrpc = { port: 1, secure: false };
 		assert.equal(service._serverCredentials('cid')._isSecure(), false);
+	});
+
+	it('rejects tls combined with secure false', () => {
+		service._configGrpc = { port: 1, secure: false, tls: { key: 'x', cert: 'x' } };
+		assert.throws(() => service._serverCredentials('cid'), /config.grpc.secure is false/);
 	});
 
 	it('requires a key and cert when tls is configured', () => {

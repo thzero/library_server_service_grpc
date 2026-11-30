@@ -86,7 +86,7 @@ A missing `grpc` block or `grpc.port` fails at boot.
 * **`host`**: the address to bind. Defaults to `0.0.0.0`.
 * **`auth.apiKey`**: the key callers must send. A list is accepted, so a key can be rotated without downtime. Set `auth.required` to `false` to allow unauthenticated calls.
 * **`tls`**: `key` and `cert` are required. Each of `key`, `cert` and `ca` is a file path or a PEM string. With `ca` set, `clientCertificateRequired` turns on mutual TLS.
-* **`insecure`**: without `tls`, the server refuses to start unless `insecure` is `true`. Use it only on a trusted network or behind a proxy that terminates TLS.
+* **`secure`**: without `tls`, the server refuses to start unless `secure` is `false`. Use that only on a trusted network or behind a proxy that terminates TLS. Setting both `tls` and `secure: false` fails at startup. The same value is advertised to service discovery, so discovered clients dial the way the server listens.
 
 ### Client
 
